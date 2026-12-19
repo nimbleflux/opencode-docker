@@ -178,6 +178,15 @@ jobs:
             exit 1
           fi
 
+          # CookCLI is pinned in the Dockerfile; the image must carry exactly that version
+          COOK_EXPECTED=$(grep -oE 'COOKCLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+' Dockerfile | head -n 1 | cut -d= -f2)
+          COOK_ACTUAL=$(docker run --rm --entrypoint cook "$IMAGE" --version)
+          echo "Installed CookCLI version: $COOK_ACTUAL (expected $COOK_EXPECTED)"
+          if [[ "$COOK_ACTUAL" != *"cookcli $COOK_EXPECTED"* ]]; then
+            echo "::error::expected CookCLI $COOK_EXPECTED but the image reports '$COOK_ACTUAL'"
+            exit 1
+          fi
+
           # Start through the normal entrypoint and wait until every check holds at once.
           # /health needs no password but only proves the HTTP server answers, and API routes
           # can answer 503 for a moment during startup, so also wait for an authenticated call

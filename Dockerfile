@@ -51,6 +51,20 @@ RUN GH_VERSION=2.42.1 && \
     chmod +x /usr/local/bin/gh && \
     rm -rf /tmp/gh_${GH_VERSION}_linux_${GH_ARCH} /tmp/gh.tar.gz
 
+# Install CookCLI (prebuilt static binary with multi-arch support, checksum pinned)
+RUN COOKCLI_VERSION=0.43.1 && \
+    ARCH=$(uname -m) && \
+    case $ARCH in \
+        x86_64) COOKCLI_ARCH="x86_64"; COOKCLI_SHA256="d622459578fe7b8e192b2c9161f3755be7416ada96c844f9e308cc8510d9d6b5" ;; \
+        aarch64) COOKCLI_ARCH="aarch64"; COOKCLI_SHA256="f18cbbeae4c96ea3c0c2a9b515b30dd49e1d3e768e9058bf3e80271ca468112d" ;; \
+        *) echo "Unsupported architecture: $ARCH" && exit 1 ;; \
+    esac && \
+    curl -fsSL -o /tmp/cook.tar.gz "https://github.com/cooklang/CookCLI/releases/download/v${COOKCLI_VERSION}/cook-${COOKCLI_VERSION}-linux-${COOKCLI_ARCH}-musl.tar.gz" && \
+    echo "${COOKCLI_SHA256}  /tmp/cook.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/cook.tar.gz -C /tmp cook && \
+    install -m 0755 /tmp/cook /usr/local/bin/cook && \
+    rm -f /tmp/cook /tmp/cook.tar.gz
+
 # Create non-root user
 RUN groupadd -g 1000 opencode && \
     useradd -u 1000 -g opencode -m -s /bin/bash opencode

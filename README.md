@@ -196,6 +196,7 @@ docker run -p 4000:4000 \
   - **Essentials**: git, curl, bash, ca-certificates
   - **Editors**: vim, nano
   - **Utilities**: jq, yq, findutils
+  - **Recipes**: [CookCLI](https://cooklang.org/cli/) (`cook`) for [Cooklang](https://cooklang.org) `.cook` files
   - **Language runtimes**: Python 3 + pip, Node.js + npm, Go
 - **Automatic permission fixing**: Entrypoint script ensures volumes have correct ownership
 
