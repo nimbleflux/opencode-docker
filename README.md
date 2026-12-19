@@ -348,6 +348,7 @@ For production deployments, implement a backup strategy for persistent data:
    - Builds and pushes Docker images to GHCR on pushes to `main`
    - Checks daily for new stable OpenCode versions (highest released `vX.Y.Z` tag)
    - Smoke-tests each image (version, startup, API authentication) before publishing
+   - Scans each image with Trivy (OS packages, fixable HIGH/CRITICAL) and publishes only when it is clean; exceptions go in `.trivyignore`
    - Creates releases automatically
 
 2. **Helm Chart Publish** (`.github/workflows/helm-publish.yml`):

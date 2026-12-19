@@ -158,8 +158,22 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             OPENCODE_VERSION=${{ steps.version.outputs.version }}
+            APT_CACHEBUST=${{ github.run_id }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Scan candidate image
+        # OS packages only (what the base-image upgrade can fix), fixable HIGH/CRITICAL only.
+        # A finding fails the job, so the tags below stay on the last clean build.
+        # Exceptions go in .trivyignore at the repository root.
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          scanners: vuln
+          vuln-type: os
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Smoke test candidate image
         run: |
