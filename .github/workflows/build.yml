@@ -218,14 +218,6 @@ jobs:
       - name: Smoke test git-backed workspace
         run: |
           IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
-          # A file:// remote on a bind-mounted bare repository keeps the test offline. The mount is
-          # owned by the runner user, so git in the container needs safe.directory for it (below)
-          git init -q --bare -b main /tmp/opencode-smoke.git
-          git init -q -b main /tmp/opencode-smoke-src
-          echo "smoke" > /tmp/opencode-smoke-src/README.md
-          git -C /tmp/opencode-smoke-src add README.md
-          git -C /tmp/opencode-smoke-src -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "smoke"
-          git -C /tmp/opencode-smoke-src push -q /tmp/opencode-smoke.git main
 
           # Without WORKSPACE_GIT_URL the bootstrap must only exec its arguments
           PASSTHROUGH=$(docker run --rm --entrypoint /usr/local/bin/opencode-workspace.sh "$IMAGE" echo no-bootstrap)
@@ -234,19 +226,29 @@ jobs:
             exit 1
           fi
 
+          # The "remote" is a bare repository in a Docker volume, so the test stays offline. It is
+          # created with the image's own git and handed to uid 1000: the clone runs as opencode, and
+          # git refuses a file:// remote owned by someone else.
+          remote_git() {
+            docker run --rm -v opencode-smoke-remote:/remote.git --entrypoint bash "$IMAGE" -c "set -e
+              $1
+              chown -R 1000:1000 /remote.git"
+          }
+          remote_git 'git init -q --bare -b main /remote.git
+            git init -q -b main /tmp/src && cd /tmp/src
+            echo smoke > README.md && git add README.md
+            git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m smoke
+            git push -q /remote.git main'
+
           start_with_repo() {
             docker run -d --name opencode-smoke-git \
               -p 127.0.0.1:4174:4000 \
-              -v /tmp/opencode-smoke.git:/remote.git:ro \
+              -v opencode-smoke-remote:/remote.git:ro \
               -v opencode-smoke-ws:/home/opencode/workspace \
               -e WORKSPACE_GIT_URL=file:///remote.git \
               -e WORKSPACE_GIT_NAME=smoke \
               -e WORKSPACE_GIT_EMAIL=smoke@example.invalid \
-              -e OPENCODE_SERVER_PASSWORD=smoke-test \
-              -e GIT_CONFIG_COUNT=1 \
-              -e GIT_CONFIG_KEY_0=safe.directory \
-              -e GIT_CONFIG_VALUE_0=/remote.git \
-              "$IMAGE" >/dev/null
+              -e OPENCODE_SERVER_PASSWORD=smoke-test "$IMAGE" >/dev/null
             # The clone finishes before the server starts, so /health proves the bootstrap completed
             READY=false
             for _ in $(seq 1 30); do
@@ -281,10 +283,10 @@ jobs:
           docker rm -f opencode-smoke-git >/dev/null
 
           # Second start on the same volume: fast-forward the existing checkout
-          echo "second" > /tmp/opencode-smoke-src/SECOND.md
-          git -C /tmp/opencode-smoke-src add SECOND.md
-          git -C /tmp/opencode-smoke-src -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "second"
-          git -C /tmp/opencode-smoke-src push -q /tmp/opencode-smoke.git main
+          remote_git 'git clone -q /remote.git /tmp/src && cd /tmp/src
+            echo second > SECOND.md && git add SECOND.md
+            git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m second
+            git push -q origin main'
           start_with_repo
           docker exec opencode-smoke-git test -f /home/opencode/workspace/SECOND.md
           docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] updated /home/opencode/workspace'
@@ -293,8 +295,7 @@ jobs:
         if: always()
         run: |
           docker rm -f opencode-smoke-git || true
-          docker volume rm -f opencode-smoke-ws || true
-          rm -rf /tmp/opencode-smoke.git /tmp/opencode-smoke-src
+          docker volume rm -f opencode-smoke-remote opencode-smoke-ws || true
 
       - name: Promote tested image
         if: github.event_name != 'pull_request'
