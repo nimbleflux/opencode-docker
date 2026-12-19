@@ -92,6 +92,27 @@ Only a few container-level environment variables are available:
 
 OpenCode always asks for a password. If neither variable is set, a new password is generated on every start and printed to the container logs (`docker logs opencode`).
 
+### Git-backed workspace
+
+Set `WORKSPACE_GIT_URL` and the entrypoint clones that repository into the workspace before the server starts, as the `opencode` user. On a later start with the same volume it fast-forwards the checkout; a checkout that no longer fast-forwards (local commits, uncommitted work) is served as it is, so nothing local is discarded. Without the variable nothing changes.
+
+```bash
+docker run -p 4000:4000 \
+  -e WORKSPACE_GIT_URL=https://github.com/owner/repo.git \
+  -e WORKSPACE_GIT_NAME="My Agent" -e WORKSPACE_GIT_EMAIL=agent@example.com \
+  ghcr.io/nimbleflux/opencode-docker:latest
+```
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `WORKSPACE_GIT_URL` | Repository to clone into, or fast-forward in, the workspace. Unset: no git bootstrap | – |
+| `WORKSPACE_DIR` | Directory that holds the checkout | `/home/opencode/workspace` |
+| `WORKSPACE_GIT_REF` | Branch to check out | `main` |
+| `WORKSPACE_GIT_NAME`, `WORKSPACE_GIT_EMAIL` | Commit identity written into the clone | – |
+| `WORKSPACE_GIT_CREDENTIALS_FILE` | Path to a [git-credentials](https://git-scm.com/docs/gitcredentials) file for private HTTP(S) remotes | – |
+
+The credentials file is used as git's credential store, so the token never appears in the URL. SSH remotes use git's own settings (`GIT_SSH_COMMAND`, `known_hosts`). In Kubernetes and Helm the same variables go through `extraEnv`; a workspace on an `emptyDir` is cloned again on every start. A `file://` remote owned by another user needs git's usual `safe.directory` setting.
+
 ### Docker Compose
 
 Create a `.env` file in the repository root:

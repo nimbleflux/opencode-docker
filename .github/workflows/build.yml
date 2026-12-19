@@ -229,6 +229,95 @@ jobs:
         if: always()
         run: docker rm -f opencode-smoke || true
 
+      - name: Smoke test git-backed workspace
+        run: |
+          IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+
+          # Without WORKSPACE_GIT_URL the entrypoint must run the given command unchanged
+          # (entrypoint, then bootstrap, then exec)
+          PASSTHROUGH_RC=0
+          PASSTHROUGH=$(docker run --rm --entrypoint /usr/local/bin/opencode-entrypoint.sh "$IMAGE" echo no-bootstrap 2>&1) || PASSTHROUGH_RC=$?
+          echo "without WORKSPACE_GIT_URL: rc=$PASSTHROUGH_RC output='$PASSTHROUGH'"
+          if [ "$PASSTHROUGH_RC" != "0" ] || [ "$PASSTHROUGH" != "no-bootstrap" ]; then
+            echo "::error::without WORKSPACE_GIT_URL the entrypoint must run its command unchanged"
+            exit 1
+          fi
+
+          # The "remote" is a bare repository in a Docker volume, so the test stays offline. It is
+          # created with the image's own git and handed to uid 1000, because the clone runs as
+          # opencode and git refuses a file:// remote owned by someone else. The helper itself runs
+          # as root, so it needs git's exception for that path.
+          remote_git() {
+            docker run --rm -v opencode-smoke-remote:/remote.git --entrypoint bash "$IMAGE" -c "set -e
+              git config --global --add safe.directory /remote.git
+              $1
+              chown -R 1000:1000 /remote.git"
+          }
+          remote_git 'git init -q --bare -b main /remote.git
+            git init -q -b main /tmp/src && cd /tmp/src
+            echo smoke > README.md && git add README.md
+            git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m smoke
+            git push -q /remote.git main'
+
+          start_with_repo() {
+            docker run -d --name opencode-smoke-git \
+              -p 127.0.0.1:4174:4000 \
+              -v opencode-smoke-remote:/remote.git:ro \
+              -v opencode-smoke-ws:/home/opencode/workspace \
+              -e WORKSPACE_GIT_URL=file:///remote.git \
+              -e WORKSPACE_GIT_NAME=smoke \
+              -e WORKSPACE_GIT_EMAIL=smoke@example.invalid \
+              -e OPENCODE_SERVER_PASSWORD=smoke-test "$IMAGE" >/dev/null
+            # The clone finishes before the server starts, so /health proves the bootstrap completed
+            READY=false
+            for _ in $(seq 1 30); do
+              HEALTH=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:4174/health || true)
+              if [ "$HEALTH" = "200" ]; then
+                READY=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$READY" != true ]; then
+              echo "::error::server with a git-backed workspace did not become healthy. Container logs:"
+              docker logs opencode-smoke-git
+              exit 1
+            fi
+          }
+
+          # First start: clone into the empty volume, as the opencode user, with the commit identity set
+          start_with_repo
+          docker exec opencode-smoke-git test -f /home/opencode/workspace/README.md
+          OWNER=$(docker exec opencode-smoke-git stat -c '%u:%g' /home/opencode/workspace)
+          if [ "$OWNER" != "1000:1000" ]; then
+            echo "::error::workspace is owned by $OWNER, expected 1000:1000"
+            exit 1
+          fi
+          # Read the identity as the user that commits: git refuses root in a checkout it does not own
+          NAME_RC=0
+          NAME=$(docker exec --user 1000:1000 opencode-smoke-git git -C /home/opencode/workspace config user.name 2>&1) || NAME_RC=$?
+          if [ "$NAME_RC" != "0" ] || [ "$NAME" != "smoke" ]; then
+            echo "::error::commit identity is '$NAME' (rc=$NAME_RC), expected 'smoke'"
+            exit 1
+          fi
+          docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] cloning file:///remote.git'
+          docker rm -f opencode-smoke-git >/dev/null
+
+          # Second start on the same volume: fast-forward the existing checkout
+          remote_git 'git clone -q /remote.git /tmp/src && cd /tmp/src
+            echo second > SECOND.md && git add SECOND.md
+            git -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m second
+            git push -q origin main'
+          start_with_repo
+          docker exec opencode-smoke-git test -f /home/opencode/workspace/SECOND.md
+          docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] updated /home/opencode/workspace'
+
+      - name: Remove git-backed workspace smoke container
+        if: always()
+        run: |
+          docker rm -f opencode-smoke-git || true
+          docker volume rm -f opencode-smoke-remote opencode-smoke-ws || true
+
       - name: Promote tested image
         if: github.event_name != 'pull_request'
         env:

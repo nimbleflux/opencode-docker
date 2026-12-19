@@ -74,6 +74,11 @@ RUN if [ "$OPENCODE_VERSION" = "latest" ]; then \
 RUN mkdir -p /home/opencode/.config /home/opencode/.local/share /home/opencode/.local/state && \
     chown -R opencode:opencode /home/opencode
 
+# Optional git bootstrap for the workspace, run as the opencode user right before the server.
+# Inert unless WORKSPACE_GIT_URL is set; see opencode-workspace.sh
+COPY opencode-workspace.sh /usr/local/bin/opencode-workspace.sh
+RUN chmod +x /usr/local/bin/opencode-workspace.sh
+
 # Create entrypoint to fix volume permissions at startup (only if running as root)
 RUN echo '#!/bin/bash' > /usr/local/bin/opencode-entrypoint.sh && \
     echo '# If running as root, fix permissions and drop privileges' >> /usr/local/bin/opencode-entrypoint.sh && \
@@ -85,11 +90,11 @@ RUN echo '#!/bin/bash' > /usr/local/bin/opencode-entrypoint.sh && \
     echo '      chown -R opencode:opencode "$dir_path"' >> /usr/local/bin/opencode-entrypoint.sh && \
     echo '    fi' >> /usr/local/bin/opencode-entrypoint.sh && \
     echo '  done' >> /usr/local/bin/opencode-entrypoint.sh && \
-    echo '  # Drop privileges and run as opencode user' >> /usr/local/bin/opencode-entrypoint.sh && \
-    echo '  exec runuser -u opencode -- "$@"' >> /usr/local/bin/opencode-entrypoint.sh && \
+    echo '  # Drop privileges; the workspace bootstrap then runs as opencode, so a clone it makes is writable by that user' >> /usr/local/bin/opencode-entrypoint.sh && \
+    echo '  exec runuser -u opencode -- /usr/local/bin/opencode-workspace.sh "$@"' >> /usr/local/bin/opencode-entrypoint.sh && \
     echo 'else' >> /usr/local/bin/opencode-entrypoint.sh && \
     echo '  # Already running as non-root user (e.g., Kubernetes with runAsUser)' >> /usr/local/bin/opencode-entrypoint.sh && \
-    echo '  exec "$@"' >> /usr/local/bin/opencode-entrypoint.sh && \
+    echo '  exec /usr/local/bin/opencode-workspace.sh "$@"' >> /usr/local/bin/opencode-entrypoint.sh && \
     echo 'fi' >> /usr/local/bin/opencode-entrypoint.sh && \
     chmod +x /usr/local/bin/opencode-entrypoint.sh
 
