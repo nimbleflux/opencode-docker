@@ -219,10 +219,13 @@ jobs:
         run: |
           IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
 
-          # Without WORKSPACE_GIT_URL the bootstrap must only exec its arguments
-          PASSTHROUGH=$(docker run --rm --entrypoint /usr/local/bin/opencode-workspace.sh "$IMAGE" echo no-bootstrap)
-          if [ "$PASSTHROUGH" != "no-bootstrap" ]; then
-            echo "::error::without WORKSPACE_GIT_URL expected 'no-bootstrap', got '$PASSTHROUGH'"
+          # Without WORKSPACE_GIT_URL the entrypoint must run the given command unchanged
+          # (entrypoint, then bootstrap, then exec)
+          PASSTHROUGH_RC=0
+          PASSTHROUGH=$(docker run --rm --entrypoint /usr/local/bin/opencode-entrypoint.sh "$IMAGE" echo no-bootstrap 2>&1) || PASSTHROUGH_RC=$?
+          echo "without WORKSPACE_GIT_URL: rc=$PASSTHROUGH_RC output='$PASSTHROUGH'"
+          if [ "$PASSTHROUGH_RC" != "0" ] || [ "$PASSTHROUGH" != "no-bootstrap" ]; then
+            echo "::error::without WORKSPACE_GIT_URL the entrypoint must run its command unchanged"
             exit 1
           fi
 
