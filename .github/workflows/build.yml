@@ -215,6 +215,82 @@ jobs:
         if: always()
         run: docker rm -f opencode-smoke || true
 
+      - name: Smoke test git-backed workspace
+        run: |
+          IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          # A file:// remote on a bind-mounted bare repository keeps the test offline
+          git init -q --bare -b main /tmp/opencode-smoke.git
+          git init -q -b main /tmp/opencode-smoke-src
+          echo "smoke" > /tmp/opencode-smoke-src/README.md
+          git -C /tmp/opencode-smoke-src add README.md
+          git -C /tmp/opencode-smoke-src -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "smoke"
+          git -C /tmp/opencode-smoke-src push -q /tmp/opencode-smoke.git main
+
+          # Without WORKSPACE_GIT_URL the bootstrap must only exec its arguments
+          PASSTHROUGH=$(docker run --rm --entrypoint /usr/local/bin/opencode-workspace.sh "$IMAGE" echo no-bootstrap)
+          if [ "$PASSTHROUGH" != "no-bootstrap" ]; then
+            echo "::error::without WORKSPACE_GIT_URL expected 'no-bootstrap', got '$PASSTHROUGH'"
+            exit 1
+          fi
+
+          start_with_repo() {
+            docker run -d --name opencode-smoke-git \
+              -p 127.0.0.1:4174:4000 \
+              -v /tmp/opencode-smoke.git:/remote.git:ro \
+              -v opencode-smoke-ws:/home/opencode/workspace \
+              -e WORKSPACE_GIT_URL=file:///remote.git \
+              -e WORKSPACE_GIT_NAME=smoke \
+              -e WORKSPACE_GIT_EMAIL=smoke@example.invalid \
+              -e OPENCODE_SERVER_PASSWORD=smoke-test "$IMAGE" >/dev/null
+            # The clone finishes before the server starts, so /health proves the bootstrap completed
+            READY=false
+            for _ in $(seq 1 30); do
+              HEALTH=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:4174/health || true)
+              if [ "$HEALTH" = "200" ]; then
+                READY=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$READY" != true ]; then
+              echo "::error::server with a git-backed workspace did not become healthy. Container logs:"
+              docker logs opencode-smoke-git
+              exit 1
+            fi
+          }
+
+          # First start: clone into the empty volume, as the opencode user, with the commit identity set
+          start_with_repo
+          docker exec opencode-smoke-git test -f /home/opencode/workspace/README.md
+          OWNER=$(docker exec opencode-smoke-git stat -c '%u:%g' /home/opencode/workspace)
+          if [ "$OWNER" != "1000:1000" ]; then
+            echo "::error::workspace is owned by $OWNER, expected 1000:1000"
+            exit 1
+          fi
+          NAME=$(docker exec opencode-smoke-git git -C /home/opencode/workspace config user.name)
+          if [ "$NAME" != "smoke" ]; then
+            echo "::error::commit identity is '$NAME', expected 'smoke'"
+            exit 1
+          fi
+          docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] cloning file:///remote.git'
+          docker rm -f opencode-smoke-git >/dev/null
+
+          # Second start on the same volume: fast-forward the existing checkout
+          echo "second" > /tmp/opencode-smoke-src/SECOND.md
+          git -C /tmp/opencode-smoke-src add SECOND.md
+          git -C /tmp/opencode-smoke-src -c user.name=smoke -c user.email=smoke@example.invalid commit -q -m "second"
+          git -C /tmp/opencode-smoke-src push -q /tmp/opencode-smoke.git main
+          start_with_repo
+          docker exec opencode-smoke-git test -f /home/opencode/workspace/SECOND.md
+          docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] updated /home/opencode/workspace'
+
+      - name: Remove git-backed workspace smoke container
+        if: always()
+        run: |
+          docker rm -f opencode-smoke-git || true
+          docker volume rm -f opencode-smoke-ws || true
+          rm -rf /tmp/opencode-smoke.git /tmp/opencode-smoke-src
+
       - name: Promote tested image
         if: github.event_name != 'pull_request'
         env:
