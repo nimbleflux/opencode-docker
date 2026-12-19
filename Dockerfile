@@ -1,7 +1,10 @@
 FROM debian:bookworm-slim
 
-# Install essential tools, language runtimes, and utilities
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Refresh the base packages before installing: the Trivy gate in the build refuses any
+# fixable HIGH/CRITICAL OS finding. APT_CACHEBUST must stay a declared ARG — the workflow
+# passes a new value per build, so this layer is rebuilt and the upgrade keeps applying.
+ARG APT_CACHEBUST=1
+RUN apt-get update && apt-get dist-upgrade -y && apt-get install -y --no-install-recommends \
     # Essentials
     curl \
     ca-certificates \
