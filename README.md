@@ -111,7 +111,7 @@ docker run -p 4000:4000 \
 | `WORKSPACE_GIT_NAME`, `WORKSPACE_GIT_EMAIL` | Commit identity written into the clone | – |
 | `WORKSPACE_GIT_CREDENTIALS_FILE` | Path to a [git-credentials](https://git-scm.com/docs/gitcredentials) file for private HTTP(S) remotes | – |
 
-The credentials file is used as git's credential store, so the token never appears in the URL. SSH remotes use git's own settings (`GIT_SSH_COMMAND`, `known_hosts`). In Kubernetes and Helm the same variables go through `extraEnv`; a workspace on an `emptyDir` is cloned again on every start.
+The credentials file is used as git's credential store, so the token never appears in the URL. SSH remotes use git's own settings (`GIT_SSH_COMMAND`, `known_hosts`). In Kubernetes and Helm the same variables go through `extraEnv`; a workspace on an `emptyDir` is cloned again on every start. A `file://` remote owned by another user needs git's usual `safe.directory` setting.
 
 ### Docker Compose
 
