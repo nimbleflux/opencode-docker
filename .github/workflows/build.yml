@@ -230,10 +230,12 @@ jobs:
           fi
 
           # The "remote" is a bare repository in a Docker volume, so the test stays offline. It is
-          # created with the image's own git and handed to uid 1000: the clone runs as opencode, and
-          # git refuses a file:// remote owned by someone else.
+          # created with the image's own git and handed to uid 1000, because the clone runs as
+          # opencode and git refuses a file:// remote owned by someone else. The helper itself runs
+          # as root, so it needs git's exception for that path.
           remote_git() {
             docker run --rm -v opencode-smoke-remote:/remote.git --entrypoint bash "$IMAGE" -c "set -e
+              git config --global --add safe.directory /remote.git
               $1
               chown -R 1000:1000 /remote.git"
           }
@@ -277,9 +279,11 @@ jobs:
             echo "::error::workspace is owned by $OWNER, expected 1000:1000"
             exit 1
           fi
-          NAME=$(docker exec opencode-smoke-git git -C /home/opencode/workspace config user.name)
-          if [ "$NAME" != "smoke" ]; then
-            echo "::error::commit identity is '$NAME', expected 'smoke'"
+          # Read the identity as the user that commits: git refuses root in a checkout it does not own
+          NAME_RC=0
+          NAME=$(docker exec --user 1000:1000 opencode-smoke-git git -C /home/opencode/workspace config user.name 2>&1) || NAME_RC=$?
+          if [ "$NAME_RC" != "0" ] || [ "$NAME" != "smoke" ]; then
+            echo "::error::commit identity is '$NAME' (rc=$NAME_RC), expected 'smoke'"
             exit 1
           fi
           docker logs opencode-smoke-git 2>&1 | grep -q '\[opencode-workspace\] cloning file:///remote.git'
